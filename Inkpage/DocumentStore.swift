@@ -6,7 +6,19 @@ import Foundation
 ///
 /// Every change goes through `transact`, which records the paragraphs it
 /// touched before and after. That record is the undo step, so undo is exact.
+///
+/// Undo steps (see UNDO_RULES.md):
+/// - typing in one place is grouped by time: keystrokes join the current step
+///   until `typingStepWindow` has passed since that step's first keystroke
+/// - every delete, every Return and every other action is a step by itself
+/// - a new edit discards redo; moving the caret does not
 final class DocumentStore {
+    /// How long a typing step stays open, counted from its first keystroke.
+    static let typingStepWindow: TimeInterval = 2.0
+
+    /// The clock used to time typing steps (replaceable for checks).
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
     private(set) var storage: NSMutableAttributedString
 
     /// Called after every change to the content (edits, undo, redo) with the
@@ -20,6 +32,8 @@ final class DocumentStore {
         var selectionBefore: NSRange
         var selectionAfter: NSRange
         var isTyping: Bool
+        /// When the step was created; merged keystrokes do not move it.
+        var startedAt: TimeInterval
     }
 
     private var undoStack: [EditRecord] = []
@@ -388,8 +402,11 @@ final class DocumentStore {
         normalizeParagraphProps(in: newSpan)
         let new = storage.attributedSubstring(from: newSpan)
 
-        // Consecutive keystrokes in one place become a single undo step.
+        // Consecutive keystrokes in one place join the current undo step until
+        // the step is `typingStepWindow` old; a pause between keys does not end it.
+        let time = now()
         if isTyping, let last = undoStack.last, last.isTyping,
+           time - last.startedAt < Self.typingStepWindow,
            last.location == span.location,
            NSEqualRanges(last.selectionAfter, selectionBefore),
            last.new.isEqual(to: old) {
@@ -398,7 +415,7 @@ final class DocumentStore {
         } else {
             undoStack.append(EditRecord(location: span.location, old: old, new: new,
                                         selectionBefore: selectionBefore, selectionAfter: selectionAfter,
-                                        isTyping: isTyping))
+                                        isTyping: isTyping, startedAt: time))
         }
         redoStack.removeAll()
         onEdit?(span, newSpan)
