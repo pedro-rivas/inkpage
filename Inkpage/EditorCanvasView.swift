@@ -46,18 +46,14 @@ final class RenderView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Duration of the most recent draw pass, for diagnostics.
-    static var lastDrawMilliseconds: Double = 0
-
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(), let layout else { return }
+#if DEBUG
         let started = CFAbsoluteTimeGetCurrent()
+        defer { PerfMonitor.shared.recordDraw(milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1000) }
+#endif
         context.translateBy(x: -frame.minX, y: -frame.minY)
         layout.draw(in: context, rect: rect.offsetBy(dx: frame.minX, dy: frame.minY))
-        Self.lastDrawMilliseconds = (CFAbsoluteTimeGetCurrent() - started) * 1000
-#if DEBUG
-        PerfMonitor.shared.recordDraw(milliseconds: Self.lastDrawMilliseconds)
-#endif
     }
 }
 
@@ -162,10 +158,6 @@ final class EditorCanvasView: UIView, UITextInput {
 
     /// Incremental layout after an edit: only the touched paragraphs are typeset again.
     private func layoutEdited(old: NSRange, new: NSRange) {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("layoutEdited", since: profStart) }
-#endif
         guard bounds.width > 0, laidOutWidth == bounds.width else { return }
         let before = layout.contentHeight
         if !layout.update(store: store, replacing: old, with: new) {
@@ -179,33 +171,25 @@ final class EditorCanvasView: UIView, UITextInput {
     func setVisibleRect(_ rect: CGRect) {
         let target = rect.intersection(bounds).integral
         guard !target.isNull, target != renderView.frame else { return }
-#if DEBUG
-        if UIView.inheritedAnimationDuration > 0, target.size != renderView.frame.size {
-            debugLog("Inkpage stretch: drawn area resized %.0f -> %.0f pt high inside a %.2f s animation",
-                     renderView.frame.height, target.height, UIView.inheritedAnimationDuration)
-        }
-#endif
         // Never animated: an animated change would stretch or slide the drawn text.
         UIView.performWithoutAnimation { renderView.frame = target }
         renderView.setNeedsDisplay()
     }
 
     // MARK: Taps
+    //
+    // The system text interaction snaps a tap to the nearest word boundary,
+    // which can leave the caret far from the finger, and its double tap does
+    // not select a word in a custom text view. Taps are therefore handled
+    // here, the moment the finger lifts: one tap places the caret on the
+    // character that was tapped, two select the word, three the paragraph.
+    // Long press, double-tap-and-drag and the selection handles stay with
+    // the system, so a selection can be extended by dragging.
 
-    /// The system text interaction snaps a tap to the nearest word boundary,
-    /// which can leave the caret far from the finger, and its double tap does
-    /// not select a word in a custom text view. Taps are therefore handled
-    /// here, the moment the finger lifts: one tap places the caret on the
-    /// character that was tapped, two select the word, three the paragraph.
-    /// Long press, double-tap-and-drag and the selection handles stay with
-    /// the system, so a selection can be extended by dragging.
     /// Turns off the system text interaction's plain tap gestures, which
     /// would otherwise act on the same taps a moment later. Called at the
     /// start of every touch because the system may switch them back on.
     private func silenceSystemTaps() {
-#if DEBUG
-        if ProcessInfo.processInfo.environment["INKPAGE_KEEP_SYSTEM_TAPS"] != nil { return }
-#endif
         for recognizer in gestureRecognizers ?? [] where recognizer.isEnabled {
             // The system's multi-tap recogniser is not a tap recogniser by type,
             // so it is matched by name. It also switches the caret display on,
@@ -248,32 +232,7 @@ final class EditorCanvasView: UIView, UITextInput {
             flushKeyboardSync()
             scheduleEditMenu()
         }
-#if DEBUG
-        let caret = layout.caretRect(at: index)
-        debugLog("Inkpage tap: t=%.3f tap %d at (%.0f, %.0f) -> index %d, caret at (%.0f, %.0f), selected %d+%d",
-                 CACurrentMediaTime(), count, point.x, point.y, index, caret.midX, caret.midY, selection.location, selection.length)
-#endif
     }
-
-#if DEBUG
-    /// Logs where the system has actually drawn the caret at several moments
-    /// after a tap, next to where the editor wants it.
-    private func traceDrawnCaret(tapNumber: Int) {
-        Self.traceSerial += 1
-        let serial = Self.traceSerial
-        for delay in [0.0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, let cursor = self.selectionDisplay?.cursorView else { return }
-                let drawn = cursor.convert(cursor.bounds, to: self)
-                let wanted = self.layout.caretRect(at: NSMaxRange(self.selection))
-                debugLog("Inkpage caret: tap#%d +%.0fms drawn (%.0f, %.0f) wanted (%.0f, %.0f) off by %.0f pt hidden=%d",
-                         serial, delay * 1000, drawn.midX, drawn.midY, wanted.midX, wanted.midY,
-                         hypot(drawn.midX - wanted.midX, drawn.midY - wanted.midY), cursor.isHidden || cursor.alpha == 0 ? 1 : 0)
-            }
-        }
-    }
-    private static var traceSerial = 0
-#endif
 
     /// The word at `index`, or the single character there when it is not part of a word.
     private func wordRange(at index: Int) -> NSRange {
@@ -414,16 +373,13 @@ final class EditorCanvasView: UIView, UITextInput {
     private func flushKeyboardSync() {
         keyboardSyncTimer?.invalidate()
         keyboardSyncTimer = nil
-#if DEBUG
-        let started = CFAbsoluteTimeGetCurrent()
-#endif
         // A "text changed" pair moves the stretch of text the system knows
         // about and, for a plain caret, is the cheapest way to tell the keyboard.
         // A "selection changed" pair is needed for a selected range (highlight
-        // and handles are only drawn after it) and when the system has drawn
-        // the caret somewhere else than the editor put it.
+        // and handles are only drawn after it), to take a highlight away again,
+        // and when the system has drawn the caret somewhere else than the
+        // editor put it.
         let windowMoves = !windowComfortablyContains(selection)
-        // (The pair is also needed to take a highlight away again.)
         let selectionPair = selection.length > 0 || displayedRange || displayOutOfSync
         displayOutOfSync = false
         displayedRange = selection.length > 0
@@ -436,35 +392,22 @@ final class EditorCanvasView: UIView, UITextInput {
             inputDelegate?.selectionWillChange(self)
             inputDelegate?.selectionDidChange(self)
         }
-#if DEBUG
-        debugLog("Inkpage split: keyboard told in %.2f ms", (CFAbsoluteTimeGetCurrent() - started) * 1000)
-#endif
     }
 
     /// Programmatic selection change.
     func moveSelection(to range: NSRange) {
-#if DEBUG
-        let started = CFAbsoluteTimeGetCurrent()
-#endif
         selection = store.clamp(range)
         marked = nil
         typingAttributes = nil
         scheduleKeyboardSync()
         onStateChange?()
-#if DEBUG
-        debugLog("Inkpage split: move shown in %.2f ms", (CFAbsoluteTimeGetCurrent() - started) * 1000)
-        traceDrawnCaret(tapNumber: 0)
-#endif
     }
 
     /// Runs a change that did not come from the keyboard (formatting, undo).
     private func programmaticChange(_ body: () -> NSRange?) {
 #if DEBUG
         let started = CFAbsoluteTimeGetCurrent()
-        defer {
-            PerfMonitor.shared.recordEdit(milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1000)
-            debugLog("Inkpage split: change shown in %.2f ms", (CFAbsoluteTimeGetCurrent() - started) * 1000)
-        }
+        defer { PerfMonitor.shared.recordEdit(milliseconds: (CFAbsoluteTimeGetCurrent() - started) * 1000) }
 #endif
         if let newSelection = body() { selection = store.clamp(newSelection) }
         marked = nil
@@ -498,7 +441,8 @@ final class EditorCanvasView: UIView, UITextInput {
         let props = ParagraphProps(attrs)
         return FormatState(bold: resolved.bold, italic: resolved.italic, underline: resolved.underline,
                            strike: resolved.strike, size: resolved.size, style: props.style,
-                           align: props.align, list: props.list, level: props.level, quote: props.quote, inTable: props.table != nil, link: linkAtCaret?.url, family: resolved.family)
+                           align: props.align, list: props.list, level: props.level, quote: props.quote,
+                           inTable: props.table != nil, link: linkAtCaret?.url, family: resolved.family)
     }
 
     func setCharacterAttribute(_ key: NSAttributedString.Key, value: Any?) {
@@ -645,8 +589,7 @@ final class EditorCanvasView: UIView, UITextInput {
             return LinkDraft(range: link.range, text: store.string.substring(with: link.range), url: link.url)
         }
         if selection.length > 0 {
-            let whole = selection.length > 0 ? linkAtCaret : nil
-            return LinkDraft(range: selection, text: store.string.substring(with: selection), url: whole?.url)
+            return LinkDraft(range: selection, text: store.string.substring(with: selection), url: linkAtCaret?.url)
         }
         return LinkDraft(range: selection, text: "", url: nil)
     }
@@ -671,17 +614,6 @@ final class EditorCanvasView: UIView, UITextInput {
         typingAttributes = nil
     }
 
-    // MARK: Tags
-
-    /// The tag being typed at the caret, if any: just the trigger character,
-    /// or the trigger and some letters. This is the place a tag chooser would
-    /// hook in: after each keystroke it would read this, offer tags matching
-    /// `query`, and replace `range` with the chosen one. Nothing calls it yet.
-    var tagBeingTyped: (range: NSRange, query: String)? {
-        guard selection.length == 0 else { return nil }
-        return TagScanner.partialTag(in: store.string, endingAt: selection.location)
-    }
-
     func openLinkAtCaret() {
         guard let link = linkAtCaret, let url = URL(string: link.url) else { return }
         UIApplication.shared.open(url)
@@ -694,6 +626,19 @@ final class EditorCanvasView: UIView, UITextInput {
         if trimmed.contains("://") || trimmed.lowercased().hasPrefix("mailto:") { return trimmed }
         return "https://" + trimmed
     }
+
+    // MARK: Tags
+
+    /// The tag being typed at the caret, if any: just the trigger character,
+    /// or the trigger and some letters. This is the place a tag chooser would
+    /// hook in: after each keystroke it would read this, offer tags matching
+    /// `query`, and replace `range` with the chosen one. Nothing calls it yet.
+    var tagBeingTyped: (range: NSRange, query: String)? {
+        guard selection.length == 0 else { return nil }
+        return TagScanner.partialTag(in: store.string, endingAt: selection.location)
+    }
+
+    // MARK: Quotes, images, lists, undo
 
     func toggleQuote() {
         setParagraphAttribute(.pQuote, value: formatState.quote ? nil : true)
@@ -798,14 +743,7 @@ final class EditorCanvasView: UIView, UITextInput {
     // MARK: UITextInput — text access
 
     func text(in range: UITextRange) -> String? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("text(in:)", since: profStart) }
-#endif
         guard let range = range as? DocRange else { return nil }
-#if DEBUG
-        if range.range.length > 2000 { debugLog("Inkpage split: system asked for %d characters of text", range.range.length) }
-#endif
         return store.string.substring(with: store.clamp(range.range))
     }
 
@@ -824,15 +762,8 @@ final class EditorCanvasView: UIView, UITextInput {
         set {
             guard let range = newValue as? DocRange else { return }
             let clamped = store.clamp(range.range)
-            guard !NSEqualRanges(clamped, selection) else {
-                // The system repeating what the editor already did for this tap.
-                // (It used to bring up the caret menu here, after every plain tap
-                // that happened to land where the system would put the caret too.)
-                return
-            }
-#if DEBUG
-            debugLog("Inkpage tap: t=%.3f system set selection to %d+%d", CACurrentMediaTime(), clamped.location, clamped.length)
-#endif
+            // Equal: the system repeating what the editor already did for this tap.
+            guard !NSEqualRanges(clamped, selection) else { return }
             if CACurrentMediaTime() < ignoreSystemCaretUntil {
                 // The system's version of a tap the editor already handled: a
                 // caret at a slightly different place, or a word it wants to
@@ -845,7 +776,7 @@ final class EditorCanvasView: UIView, UITextInput {
             }
             // Handle drags arrive here from the system text interaction, many
             // per second; the keyboard hears about them once the drag pauses.
-                selection = clamped
+            selection = clamped
             marked = nil
             typingAttributes = nil
             displayedRange = clamped.length > 0
@@ -890,20 +821,12 @@ final class EditorCanvasView: UIView, UITextInput {
     // MARK: UITextInput — positions
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("textRange", since: profStart) }
-#endif
         guard let from = fromPosition as? DocPosition, let to = toPosition as? DocPosition else { return nil }
         let start = min(from.index, to.index)
         return DocRange(NSRange(location: start, length: abs(to.index - from.index)))
     }
 
     func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("position(offset)", since: profStart) }
-#endif
         guard let position = position as? DocPosition else { return nil }
         let index = position.index + offset
         guard index >= windowStart && index <= windowEnd else { return nil }
@@ -911,10 +834,6 @@ final class EditorCanvasView: UIView, UITextInput {
     }
 
     func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("position(direction)", since: profStart) }
-#endif
         guard let position = position as? DocPosition else { return nil }
         switch direction {
         case .left: return self.position(from: position, offset: -offset)
@@ -964,28 +883,16 @@ final class EditorCanvasView: UIView, UITextInput {
     // MARK: UITextInput — geometry
 
     func firstRect(for range: UITextRange) -> CGRect {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("firstRect", since: profStart) }
-#endif
         guard let range = range as? DocRange else { return .zero }
         return layout.selectionRects(for: range.range).first ?? layout.caretRect(at: range.range.location)
     }
 
     func caretRect(for position: UITextPosition) -> CGRect {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("caretRect", since: profStart) }
-#endif
         guard let position = position as? DocPosition else { return .zero }
         return layout.caretRect(at: position.index)
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("selectionRects", since: profStart) }
-#endif
         guard let range = range as? DocRange else { return [] }
         let rects = layout.selectionRects(for: range.range)
         return rects.enumerated().map { index, rect in
@@ -994,10 +901,6 @@ final class EditorCanvasView: UIView, UITextInput {
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("closestPosition", since: profStart) }
-#endif
         return DocPosition(layout.closestIndex(to: point))
     }
 
@@ -1008,10 +911,6 @@ final class EditorCanvasView: UIView, UITextInput {
     }
 
     func characterRange(at point: CGPoint) -> UITextRange? {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("characterRange(at)", since: profStart) }
-#endif
         // The character under the point. `closestIndex` gives the nearest gap
         // between characters, so the character is the one before that gap when
         // the point lies to its left. (Always returning the character after
@@ -1078,10 +977,7 @@ final class EditorCanvasView: UIView, UITextInput {
     /// double tap. The editor already shows one (see "Edit menu" below), and
     /// the two appeared one after the other, so the system's is left empty.
     func editMenu(for textRange: UITextRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-#if DEBUG
-        debugLog("Inkpage menu: t=%.3f system asked for its own menu (suppressed)", CACurrentMediaTime())
-#endif
-        return UIMenu(children: [])
+        UIMenu(children: [])
     }
 
     override func toggleBoldface(_ sender: Any?) { toggle(.cBold) }
@@ -1102,9 +998,6 @@ extension EditorCanvasView: UIEditMenuInteractionDelegate {
             guard let self, self.isFirstResponder else { return }
             let anchor = self.layout.selectionRects(for: self.selection).first ?? self.caretRectInView
             let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: anchor.midX, y: anchor.minY))
-#if DEBUG
-            debugLog("Inkpage menu: t=%.3f editor presents its menu", CACurrentMediaTime())
-#endif
             self.editMenu.presentEditMenu(with: configuration)
         }
     }
@@ -1138,13 +1031,6 @@ extension EditorCanvasView: UIEditMenuInteractionDelegate {
         }
         return UIMenu(children: [open, edit, remove] + actions)
     }
-
-#if DEBUG
-    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willPresentMenuFor configuration: UIEditMenuConfiguration,
-                             animator: any UIEditMenuInteractionAnimating) {
-        debugLog("Inkpage menu: t=%.3f a menu is appearing (editor's own: %d)", CACurrentMediaTime(), interaction === editMenu ? 1 : 0)
-    }
-#endif
 
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
         layout.selectionRects(for: selection).first ?? caretRectInView
@@ -1216,9 +1102,6 @@ final class TapObserver: UIGestureRecognizer {
         tapCount = follows && tapCount < 3 ? tapCount + 1 : 1
         lastTapTime = now
         lastTapPoint = point
-#if DEBUG
-        debugLog("Inkpage tap: t=%.3f finger down for %.0f ms", now, (now - startTime) * 1000)
-#endif
         onTap?(point, tapCount)
     }
 

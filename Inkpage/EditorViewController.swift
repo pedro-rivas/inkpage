@@ -14,6 +14,7 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
     private var saveTimer: Timer?
     private var needsSave = false
     private var lastViewportHeight: CGFloat = 0
+    private var keyboardObserver: NSObjectProtocol?
 
     private lazy var undoItem = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), primaryAction: UIAction { [weak self] _ in
         self?.canvas.performUndo()
@@ -37,6 +38,10 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -81,7 +86,7 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
         canvas.onStateChange = { [weak self] in self?.refreshControls() }
         canvas.onRevealCaret = { [weak self] in self?.scrollCaretIntoView(animated: true) }
         // When the keyboard has finished appearing, make sure it is not covering the caret.
-        NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+        keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.canvas.isFirstResponder else { return }
             self.scrollCaretIntoView(animated: true)
         }
@@ -169,7 +174,6 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
                 let started = CFAbsoluteTimeGetCurrent()
                 body()
                 debugLog("Inkpage selftest: %@ took %.2f ms", label, (CFAbsoluteTimeGetCurrent() - started) * 1000)
-                Prof.report(label)
             }
 
             phase("idle")
@@ -220,14 +224,12 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
             await pause(1.5)
 
             phase("typing")
-            Prof.report("beforeTyping")
             for character in "The quick brown fox jumps over the lazy dog, twice over. " {
                 canvas.insertText(String(character))
                 await pause(0.04)
             }
             await pause(0.5)
 
-            Prof.report("typing57")
             phase("deleting")
             for _ in 0..<20 {
                 canvas.deleteBackward()

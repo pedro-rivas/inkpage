@@ -165,7 +165,6 @@ final class DocumentListViewController: UITableViewController {
     }
 
 #if DEBUG
-    /// Test hook: launching with INKPAGE_IMPORT_TEXT=<path> creates a document from that text file.
     /// Test hook: INKPAGE_SELFTEST=1 opens "Chapter sample" and runs the scripted performance test.
     private func runSelfTestIfRequested() {
         guard ProcessInfo.processInfo.environment["INKPAGE_SELFTEST"] != nil,
@@ -175,6 +174,7 @@ final class DocumentListViewController: UITableViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { editor.runSelfTest() }
     }
 
+    /// Test hook: launching with INKPAGE_IMPORT_TEXT=<path> creates a document from that text file.
     private func importSampleIfRequested() {
         // Test hook: INKPAGE_GENERATE_SAMPLE=<words> creates a long formatted chapter.
         if let text = ProcessInfo.processInfo.environment["INKPAGE_GENERATE_SAMPLE"], let words = Int(text),

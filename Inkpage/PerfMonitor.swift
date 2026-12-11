@@ -128,23 +128,4 @@ final class PerfMonitor: NSObject {
         return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 }
-
-/// Counts calls and time per named operation between two `report` calls.
-enum Prof {
-    private static var entries: [String: (count: Int, total: Double)] = [:]
-
-    static func add(_ name: String, since start: CFAbsoluteTime) {
-        var entry = entries[name] ?? (0, 0)
-        entry.count += 1
-        entry.total += (CFAbsoluteTimeGetCurrent() - start) * 1000
-        entries[name] = entry
-    }
-
-    static func report(_ label: String) {
-        let text = entries.sorted { $0.value.total > $1.value.total }.prefix(10)
-            .map { String(format: "%@ x%d %.1fms", $0.key, $0.value.count, $0.value.total) }.joined(separator: ", ")
-        debugLog("Inkpage prof %@: %@", label, text)
-        entries.removeAll()
-    }
-}
 #endif

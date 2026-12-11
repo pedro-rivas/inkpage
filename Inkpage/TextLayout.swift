@@ -11,8 +11,6 @@ struct LineLayout {
     let width: CGFloat
     let paragraphStart: Int  // document index that the CTLine's string index 0 maps to
 
-    var bottom: CGFloat { top + height }
-
     func x(for documentIndex: Int) -> CGFloat {
         let local = min(max(documentIndex, range.location), NSMaxRange(range)) - paragraphStart
         return origin.x + CTLineGetOffsetForStringIndex(line, local, nil)
@@ -68,6 +66,7 @@ final class TextLayout {
         var start: Int
         var top: CGFloat
         let content: Typeset
+        /// The list marker: a number such as "2." or "b.", or `bulletMarker` for a bullet (drawn as a shape).
         var marker: String?
         /// For a table cell: the height of its row (cells in a row share top and height).
         var rowHeight: CGFloat? = nil
@@ -79,8 +78,6 @@ final class TextLayout {
 
     private(set) var paragraphs: [Paragraph] = []
     private(set) var contentHeight: CGFloat = 0
-    /// How many paragraphs the last rebuild or update had to typeset (for diagnostics).
-    private(set) var lastTypesetCount = 0
     /// Supplies the picture for an image id when drawing.
     var imageProvider: ((String) -> UIImage?)?
 
@@ -105,7 +102,6 @@ final class TextLayout {
             result.append(Paragraph(start: range.location, top: 0, content: content, marker: nil))
         }
         paragraphs = result
-        lastTypesetCount = result.count
         reflow()
     }
 
@@ -113,10 +109,6 @@ final class TextLayout {
     /// whole paragraphs before the edit, `new` the span they became.
     /// Returns false if the layout was out of step and needs a full rebuild.
     func update(store: DocumentStore, replacing old: NSRange, with new: NSRange) -> Bool {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("layout.update", since: profStart) }
-#endif
         guard width > 0,
               let first = paragraphs.firstIndexByBinarySearch(where: { $0.start >= old.location }),
               paragraphs[first].start == old.location else { return false }
@@ -130,38 +122,16 @@ final class TextLayout {
 
         var replacement: [Paragraph] = []
         store.enumerateParagraphs(in: new) { range in
-#if DEBUG
-            let s0 = CFAbsoluteTimeGetCurrent()
-#endif
-            let piece = store.storage.attributedSubstring(from: range)
-#if DEBUG
-            Prof.add("update.substring", since: s0)
-            let s1 = CFAbsoluteTimeGetCurrent()
-#endif
-            let content = self.typeset(piece)
-#if DEBUG
-            Prof.add("update.typeset", since: s1)
-#endif
+            let content = self.typeset(store.storage.attributedSubstring(from: range))
             replacement.append(Paragraph(start: range.location, top: 0, content: content, marker: nil))
         }
-#if DEBUG
-        let s2 = CFAbsoluteTimeGetCurrent()
-#endif
         paragraphs.replaceSubrange(first..<last, with: replacement)
-#if DEBUG
-        Prof.add("update.replaceArray", since: s2)
-#endif
-        lastTypesetCount = replacement.count
         reflow()
         return true
     }
 
     /// Assigns positions and list markers in one pass. Pure arithmetic per paragraph.
     private func reflow() {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("layout.reflow", since: profStart) }
-#endif
         var counters = [Int](repeating: 0, count: Self.maxLevel + 1)
         var listActive = false
         var y = insets.top
@@ -212,7 +182,7 @@ final class TextLayout {
             case .bullet:
                 listActive = true
                 for i in props.level..<counters.count { counters[i] = 0 }
-                paragraphs[index].marker = ["•", "◦", "▪"][props.level % 3]
+                paragraphs[index].marker = Self.bulletMarker
             case .numbered:
                 listActive = true
                 counters[props.level] += 1
@@ -225,6 +195,8 @@ final class TextLayout {
         }
         contentHeight = y + insets.bottom
     }
+
+    private static let bulletMarker = "•"
 
     /// Numbers at the top level, letters one level in, roman numerals below that, then repeating.
     private static func numberMarker(_ n: Int, level: Int) -> String {
@@ -296,15 +268,7 @@ final class TextLayout {
             let content = paragraph.attributedSubstring(from: NSRange(location: 0, length: contentLength))
             let text = content.string as NSString
             let hasImages = text.range(of: "\u{FFFC}").location != NSNotFound
-#if DEBUG
-            let d0 = CFAbsoluteTimeGetCurrent()
-#endif
             let drawing = drawingString(for: content, available: available)
-#if DEBUG
-            Prof.add("typeset.drawingString", since: d0)
-            let d1 = CFAbsoluteTimeGetCurrent()
-            defer { Prof.add("typeset.coreText", since: d1) }
-#endif
             let typesetter = CTTypesetterCreateWithAttributedString(drawing)
             var start = 0
             while start < contentLength {

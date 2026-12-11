@@ -99,10 +99,6 @@ final class DocumentStore {
 
     /// The paragraph containing `index`, including its terminator.
     func paragraphRange(containing index: Int) -> NSRange {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("paragraphRange", since: profStart) }
-#endif
         let text = string
         let i = min(max(index, 0), maxPosition)
         var start = 0
@@ -443,10 +439,6 @@ final class DocumentStore {
 
     /// Makes every character of each paragraph carry the properties of its terminator.
     private func normalizeParagraphProps(in span: NSRange) {
-#if DEBUG
-        let profStart = CFAbsoluteTimeGetCurrent()
-        defer { Prof.add("normalize", since: profStart) }
-#endif
         enumerateParagraphs(in: span) { paragraph in
             let attrs = self.storage.attributes(at: NSMaxRange(paragraph) - 1, effectiveRange: nil)
             for key in paraKeys {
