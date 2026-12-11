@@ -209,17 +209,26 @@ struct ResolvedCharStyle {
     }
 }
 
-/// Tags are plain text of the form #word. They are recognised wherever they
+/// Tags are plain text of the form @word. They are recognised wherever they
 /// appear rather than stored as formatting, so they survive copy, paste and undo for free.
+///
+/// Typing the trigger character is meant to open a tag chooser later on.
+/// Nothing does that yet; `partialTag(in:endingAt:)` is what such a chooser
+/// would ask for after each keystroke (see `EditorCanvasView.tagBeingTyped`).
 enum TagScanner {
-    private static let pattern = try! NSRegularExpression(pattern: "(?<![\\p{L}\\d_#/&])#[\\p{L}_][\\p{L}\\d_-]{0,49}")
+    /// The character that starts a tag.
+    static let trigger: Character = "@"
+
+    // Not preceded by a letter, digit or "_" (so the "@" in an e-mail address
+    // does not start a tag), nor by another trigger, "/" or "&".
+    private static let pattern = try! NSRegularExpression(pattern: "(?<![\\p{L}\\d_@/&])@[\\p{L}_][\\p{L}\\d_-]{0,49}")
 
     static func ranges(in text: String) -> [NSRange] {
-        guard text.contains("#") else { return [] }
+        guard text.contains(trigger) else { return [] }
         return pattern.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).map(\.range)
     }
 
-    /// Distinct tags in order of first appearance, lowercased, without the "#".
+    /// Distinct tags in order of first appearance, lowercased, without the trigger.
     static func tags(in text: String) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -229,6 +238,33 @@ enum TagScanner {
         }
         return result
     }
+
+    /// How a tag is shown to the user, for example "@winter".
+    static func display(_ tag: String) -> String { String(trigger) + tag }
+
+    /// The tag being typed just before `caret`: the trigger alone, or the
+    /// trigger and the letters typed so far. `range` covers the trigger and
+    /// the letters; `query` is the letters. Nil when the caret is not right
+    /// after a trigger or a partial tag.
+    static func partialTag(in text: NSString, endingAt caret: Int) -> (range: NSRange, query: String)? {
+        guard caret > 0, caret <= text.length else { return nil }
+        let triggerUnit = String(trigger).utf16.first!
+        // Walk back over the letters typed so far, to the trigger.
+        var start = caret
+        while start > 0, caret - start < 50, text.character(at: start - 1) != triggerUnit {
+            guard let scalar = Unicode.Scalar(text.character(at: start - 1)), nameCharacters.contains(scalar) else { return nil }
+            start -= 1
+        }
+        guard start > 0, text.character(at: start - 1) == triggerUnit else { return nil }
+        let triggerIndex = start - 1
+        // The same rule as the pattern: the trigger must not follow a word character.
+        if triggerIndex > 0, let before = Unicode.Scalar(text.character(at: triggerIndex - 1)),
+           nameCharacters.contains(before) || "@/&".unicodeScalars.contains(before) { return nil }
+        return (NSRange(location: triggerIndex, length: caret - triggerIndex),
+                text.substring(with: NSRange(location: start, length: caret - start)))
+    }
+
+    private static let nameCharacters = CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: "_-"))
 }
 
 enum Palette {

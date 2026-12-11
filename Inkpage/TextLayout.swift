@@ -367,7 +367,7 @@ final class TextLayout {
             result.setAttributes(drawing, range: runRange)
         }
 
-        // Tags (#word) are found in the text itself and tinted, except inside links.
+        // Tags (@word) are found in the text itself and tinted, except inside links.
         for tagRange in TagScanner.ranges(in: content.string)
         where content.attribute(.cLink, at: tagRange.location, effectiveRange: nil) == nil {
             result.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),

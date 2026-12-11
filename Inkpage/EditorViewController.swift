@@ -74,6 +74,7 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
         formatBar = FormatBar(canvas: canvas)
         formatBar.onInsertImage = { [weak self] in self?.presentImagePicker() }
         formatBar.onEditLink = { [weak self] in self?.presentLinkEditor() }
+        canvas.onEditLink = { [weak self] in self?.presentLinkEditor() }
         canvas.setAccessoryView(formatBar)
 
         canvas.onHeightChange = { [weak self] in self?.updateCanvasHeight() }
@@ -281,29 +282,18 @@ final class EditorViewController: UIViewController, UIScrollViewDelegate, PHPick
     // MARK: Links
 
     private func presentLinkEditor() {
-        let existing = canvas.linkAtCaret?.url
-        let alert = UIAlertController(title: existing == nil ? "Add link" : "Edit link", message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "example.com"
-            field.text = existing
-            field.keyboardType = .URL
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.accessibilityLabel = "Link address"
+        let draft = canvas.linkDraft
+        let editor = LinkEditorViewController(text: draft.text, url: draft.url)
+        editor.onFinish = { [weak self] result in
+            guard let self else { return }
+            self.dismiss(animated: true) {
+                self.canvas.becomeFirstResponder()
+                if let result { self.canvas.applyLink(text: result.text, url: result.url, to: draft) }
+            }
         }
-        let finish: () -> Void = { [weak self] in self?.canvas.becomeFirstResponder() }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in finish() })
-        if existing != nil {
-            alert.addAction(UIAlertAction(title: "Remove Link", style: .destructive) { [weak self] _ in
-                self?.canvas.setLink(nil)
-                finish()
-            })
-        }
-        alert.addAction(UIAlertAction(title: "Apply", style: .default) { [weak self, weak alert] _ in
-            self?.canvas.setLink(alert?.textFields?.first?.text)
-            finish()
-        })
-        present(alert, animated: true)
+        let navigation = UINavigationController(rootViewController: editor)
+        navigation.modalPresentationStyle = .fullScreen
+        present(navigation, animated: true)
     }
 
     // MARK: Images

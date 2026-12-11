@@ -82,7 +82,7 @@ enum SampleChapter {
                 ("Bold, italic and blue at once. ", [.cBold: true, .cItalic: true, .cColor: "#1565C0"]),
                 ("See ", [:]),
                 ("the harbour records", [.cLink: "https://example.com/records/\(part)"]),
-                (" for more, filed under #winter and #harbour. ", [:]),
+                (" for more, filed under @winter and @harbour. ", [:]),
                 (b.sentences(2), [:]),
             ])
             b.plain(b.sentences(6))
@@ -112,7 +112,7 @@ enum SampleChapter {
             b.paragraph([
                 (b.sentences(3) + " ", [:]),
                 ("A note typed on the old machine. ", [.cFont: "Courier New"]),
-                (b.sentences(3) + " Tagged #ledger for part \(part).", [:]),
+                (b.sentences(3) + " Tagged @ledger for part \(part).", [:]),
             ])
 
             if part % 4 == 1, let asset = assets.add(picture(number: part)) {

@@ -55,7 +55,7 @@ final class DocumentLibrary {
 
     private var tagCache: [URL: (modified: Date, tags: [String])] = [:]
 
-    /// The #tags used in a document's text. Cached until the file changes.
+    /// The tags used in a document's text. Cached until the file changes.
     func tags(in document: DocumentFile) -> [String] {
         saveQueue.sync {}
         let modified = document.modified
@@ -207,19 +207,19 @@ final class DocumentListViewController: UITableViewController {
         documents = all.filter { document in
             filterTag.map { tagsByDocument[document]?.contains($0) ?? false } ?? true
         }
-        title = filterTag.map { "#" + $0 } ?? "Documents"
+        title = filterTag.map(TagScanner.display) ?? "Documents"
 
         var choices = [UIAction(title: "All documents", state: filterTag == nil ? .on : .off) { [weak self] _ in
             self?.filterTag = nil
             self?.reload()
         }]
         choices += allTags.map { tag in
-            UIAction(title: "#" + tag, state: tag == filterTag ? .on : .off) { [weak self] _ in
+            UIAction(title: TagScanner.display(tag), state: tag == filterTag ? .on : .off) { [weak self] _ in
                 self?.filterTag = tag
                 self?.reload()
             }
         }
-        filterItem.menu = UIMenu(title: allTags.isEmpty ? "No tags yet. Type #word in a document." : "Filter by tag", children: choices)
+        filterItem.menu = UIMenu(title: allTags.isEmpty ? "No tags yet. Type \(TagScanner.display("word")) in a document." : "Filter by tag", children: choices)
         filterItem.image = UIImage(systemName: filterTag == nil ? "tag" : "tag.fill")
         tableView.reloadData()
         if documents.isEmpty {
@@ -274,7 +274,7 @@ final class DocumentListViewController: UITableViewController {
         let edited = age < 60
             ? "Edited just now"
             : "Edited " + dateFormatter.localizedString(for: document.modified, relativeTo: Date())
-        let tags = (tagsByDocument[document] ?? []).prefix(4).map { "#" + $0 }.joined(separator: " ")
+        let tags = (tagsByDocument[document] ?? []).prefix(4).map(TagScanner.display).joined(separator: " ")
         content.secondaryText = tags.isEmpty ? edited : tags + " · " + edited
         content.secondaryTextProperties.color = .secondaryLabel
         content.image = UIImage(systemName: "doc.text.fill")

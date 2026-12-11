@@ -95,6 +95,8 @@ final class EditorCanvasView: UIView, UITextInput {
     var onCaretMoved: (() -> Void)?
     /// Fired when the caret was placed by a tap and should be scrolled into view.
     var onRevealCaret: (() -> Void)?
+    /// Fired when the user asks to add or edit a link from the edit menu.
+    var onEditLink: (() -> Void)?
 
     private var selection = NSRange(location: 0, length: 0)
     private var marked: NSRange?
@@ -630,6 +632,56 @@ final class EditorCanvasView: UIView, UITextInput {
         }
     }
 
+    /// What the link editor starts from: the link under the caret, else the
+    /// selected text, else nothing (a new link is inserted at the caret).
+    struct LinkDraft {
+        var range: NSRange
+        var text: String
+        var url: String?
+    }
+
+    var linkDraft: LinkDraft {
+        if selection.length == 0, let link = linkAtCaret {
+            return LinkDraft(range: link.range, text: store.string.substring(with: link.range), url: link.url)
+        }
+        if selection.length > 0 {
+            let whole = selection.length > 0 ? linkAtCaret : nil
+            return LinkDraft(range: selection, text: store.string.substring(with: selection), url: whole?.url)
+        }
+        return LinkDraft(range: selection, text: "", url: nil)
+    }
+
+    /// Applies the link editor's result to `draft.range`: the text is replaced
+    /// when it was changed (or there was none), and the whole of it links to
+    /// `rawURL`. With no text the address itself becomes the text. The caret
+    /// ends up after the link.
+    func applyLink(text: String, url rawURL: String, to draft: LinkDraft) {
+        guard let url = Self.normalizedURL(rawURL) else { return }
+        let shown = text.trimmingCharacters(in: .newlines).isEmpty ? url : text.replacingOccurrences(of: "\n", with: " ")
+        let range = store.clamp(draft.range)
+        programmaticChange {
+            if shown == draft.text, range.length > 0 {
+                // Same text: keep its formatting and only add the link.
+                store.setCharacterAttribute(.cLink, value: url, range: range, selection: selection)
+                return NSRange(location: NSMaxRange(range), length: 0)
+            }
+            return store.replace(range, with: shown, typingAttributes: typingAttributes, selectionBefore: selection,
+                                 extraAttributes: [.cLink: url])
+        }
+        typingAttributes = nil
+    }
+
+    // MARK: Tags
+
+    /// The tag being typed at the caret, if any: just the trigger character,
+    /// or the trigger and some letters. This is the place a tag chooser would
+    /// hook in: after each keystroke it would read this, offer tags matching
+    /// `query`, and replace `range` with the chosen one. Nothing calls it yet.
+    var tagBeingTyped: (range: NSRange, query: String)? {
+        guard selection.length == 0 else { return nil }
+        return TagScanner.partialTag(in: store.string, endingAt: selection.location)
+    }
+
     func openLinkAtCaret() {
         guard let link = linkAtCaret, let url = URL(string: link.url) else { return }
         UIApplication.shared.open(url)
@@ -1067,14 +1119,24 @@ extension EditorCanvasView: UIEditMenuInteractionDelegate {
             guard let menu = element as? UIMenu else { return false }
             return kept.contains(menu.identifier)
         }
-        guard linkAtCaret != nil else { return UIMenu(children: actions) }
+        guard linkAtCaret != nil else {
+            // With text selected, the menu offers to link it (as in Google Docs).
+            guard selection.length > 0 else { return UIMenu(children: actions) }
+            let insert = UIAction(title: "Insert Link", image: UIImage(systemName: "link")) { [weak self] _ in
+                self?.onEditLink?()
+            }
+            return UIMenu(children: actions + [insert])
+        }
         let open = UIAction(title: "Open Link", image: UIImage(systemName: "safari")) { [weak self] _ in
             self?.openLinkAtCaret()
+        }
+        let edit = UIAction(title: "Edit Link", image: UIImage(systemName: "pencil")) { [weak self] _ in
+            self?.onEditLink?()
         }
         let remove = UIAction(title: "Remove Link", image: UIImage(systemName: "link.badge.minus")) { [weak self] _ in
             self?.setLink(nil)
         }
-        return UIMenu(children: [open, remove] + actions)
+        return UIMenu(children: [open, edit, remove] + actions)
     }
 
 #if DEBUG
