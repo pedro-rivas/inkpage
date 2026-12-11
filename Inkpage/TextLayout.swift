@@ -403,8 +403,27 @@ final class TextLayout {
             if let marker = paragraph.marker, let first = content.lines.first {
                 let baseline = paragraph.top + first.baseline
                 let x = insets.left + CGFloat(content.props.level) * levelIndent + (content.props.quote ? quoteIndent : 0) + 4
-                let attrs: Attrs = [.font: content.font, .foregroundColor: UIColor.black]
-                (marker as NSString).draw(at: CGPoint(x: x, y: baseline - content.font.ascender), withAttributes: attrs)
+                if content.props.list == .bullet {
+                    // Bullets are drawn as shapes, not glyphs, so every level has the same
+                    // size whatever the font: disc, ring, square, then the cycle repeats.
+                    let side = max(4, (content.font.pointSize * 0.34).rounded())
+                    let box = CGRect(x: x + 2, y: (baseline - content.font.xHeight / 2 - side / 2).rounded(),
+                                     width: side, height: side)
+                    context.setFillColor(UIColor.black.cgColor)
+                    context.setStrokeColor(UIColor.black.cgColor)
+                    switch content.props.level % 3 {
+                    case 0:
+                        context.fillEllipse(in: box)
+                    case 1:
+                        context.setLineWidth(1)
+                        context.strokeEllipse(in: box.insetBy(dx: 0.5, dy: 0.5))
+                    default:
+                        context.fill(box.insetBy(dx: 0.5, dy: 0.5))
+                    }
+                } else {
+                    let attrs: Attrs = [.font: content.font, .foregroundColor: UIColor.black]
+                    (marker as NSString).draw(at: CGPoint(x: x, y: baseline - content.font.ascender), withAttributes: attrs)
+                }
             }
 
             for line in content.lines {
