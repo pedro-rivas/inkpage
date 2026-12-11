@@ -1,0 +1,6 @@
+build/
+build-device/
+build-device-opt/
+.DS_Store
+xcuserdata/
+*.xcuserstate
